@@ -1,0 +1,60 @@
+name: Publish Daremen installers
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: write
+concurrency: daremen-release
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify official downloads and publish binaries only
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 3 https://daremen.com/api/v1/client/version > version.json
+          python3 - <<'PY'
+          import json, re
+          data = json.load(open('version.json'))['data']
+          version = data['version']
+          if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+              raise ValueError('Invalid version')
+          files = {}
+          for asset in data['assets'].values():
+              name, digest = asset['name'], asset['sha256']
+              if name.endswith('.ipa'):
+                  continue  # iOS uses TestFlight
+              if not re.fullmatch(r'Daremen-Client-(windows-amd64-setup|macos-(arm64|amd64)|linux-(arm64|amd64)|android-arm64)-v[0-9]+\.[0-9]+\.[0-9]+\.(exe|dmg|deb|apk)', name):
+                  raise ValueError('Unknown installer')
+              if not re.fullmatch('[a-f0-9]{64}', digest) or files.setdefault(name, digest) != digest:
+                  raise ValueError('Invalid checksum')
+          if len(files) != 6:
+              raise ValueError('Incomplete release')
+          open('tag','w').write('v'+version)
+          with open('SHA256SUMS','w') as out:
+              for name in sorted(files):
+                  print(files[name], name, sep='  ', file=out)
+          PY
+          tag=$(cat tag)
+          if gh release view "$tag" --json isDraft > status.json; then
+            if jq -e '.isDraft == false' status.json; then
+              gh release download "$tag" -p SHA256SUMS -D published
+              cmp SHA256SUMS published/SHA256SUMS
+              exit 0
+            fi
+          fi
+          while read -r sum file; do
+            curl -fsSL --retry 3 "https://daremen.com/download/$file" -o "$file"
+          done < SHA256SUMS
+          sha256sum -c SHA256SUMS
+          if [[ ! -s status.json ]]; then
+            gh release create "$tag" --draft --title "Daremen $tag" --notes '请按文件名确认各平台版本。备用下载与 iOS 安装入口见 https://daremen.com/download/'
+          fi
+          gh release upload "$tag" --clobber SHA256SUMS Daremen-Client-*
+          gh release edit "$tag" --draft=false

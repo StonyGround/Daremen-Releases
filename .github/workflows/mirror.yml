@@ -42,19 +42,34 @@ jobs:
                   print(files[name], name, sep='  ', file=out)
           PY
           tag=$(cat tag)
-          if gh release view "$tag" --json isDraft > status.json; then
-            if jq -e '.isDraft == false' status.json; then
-              gh release download "$tag" -p SHA256SUMS -D published
-              cmp SHA256SUMS published/SHA256SUMS
-              exit 0
+          if ! gh api "repos/$GH_REPO/releases/tags/$tag" > release.json; then
+            if ! gh release view "$tag" --json isDraft > status.json; then
+              gh release create "$tag" --draft --title "Daremen $tag" --notes '各平台版本以 SHA256SUMS 列出的文件为准。备用下载见 https://daremen.com/download/'
             fi
+            id=$(gh release view "$tag" --json databaseId -q .databaseId)
+            gh api "repos/$GH_REPO/releases/$id" > release.json
+          fi
+          digest() {
+            jq -r --arg name "$1" '.assets[] | select(.name == $name and .state == "uploaded") | .digest' release.json
+          }
+          pending=()
+          while read -r sum file; do
+            [[ "$(digest "$file")" != "sha256:$sum" ]] || continue
+            curl -fsSL --retry 3 "https://daremen.com/download/$file" -o "$file"
+            echo "$sum  $file" | sha256sum -c -
+            pending+=("$file")
+          done < SHA256SUMS
+          if (( ${#pending[@]} )); then
+            gh release upload "$tag" --clobber "${pending[@]}"
+            gh api "repos/$GH_REPO/releases/$(jq -r .id release.json)" > refreshed.json
+            mv refreshed.json release.json
           fi
           while read -r sum file; do
-            curl -fsSL --retry 3 "https://daremen.com/download/$file" -o "$file"
+            [[ "$(digest "$file")" == "sha256:$sum" ]] || exit 1
           done < SHA256SUMS
-          sha256sum -c SHA256SUMS
-          if [[ ! -s status.json ]]; then
-            gh release create "$tag" --draft --title "Daremen $tag" --notes '请按文件名确认各平台版本。备用下载与 iOS 安装入口见 https://daremen.com/download/'
+          if [[ "$(digest SHA256SUMS)" != "sha256:$(sha256sum SHA256SUMS | cut -d' ' -f1)" ]]; then
+            gh release upload "$tag" --clobber SHA256SUMS
           fi
-          gh release upload "$tag" --clobber SHA256SUMS Daremen-Client-*
-          gh release edit "$tag" --draft=false
+          if jq -e .draft release.json >/dev/null; then
+            gh release edit "$tag" --draft=false
+          fi

@@ -14,11 +14,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Verify official downloads and publish binaries only
+      - name: Verify and publish pending GitHub release assets
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsS --retry 3 https://daremen.com/api/v1/client/version > version.json
+          curl -fsS --retry 3 https://daremen.com/api/v1/client/release-candidate > version.json
+          if jq -e '.data == null' version.json >/dev/null; then echo "No pending release"; exit 0; fi
           python3 - <<'PY'
           import json, re
           data = json.load(open('version.json'))['data']
@@ -53,7 +54,7 @@ jobs:
           pending=()
           while read -r sum file; do
             [[ "$(digest "$file")" != "sha256:$sum" ]] || continue
-            curl -fsSL --retry 3 "https://daremen.com/download/$file" -o "$file"
+            curl -fsSL --retry 3 "https://daremen.com/api/v1/client/release-candidate/$file" -o "$file"
             echo "$sum  $file" | sha256sum -c -
             pending+=("$file")
           done < SHA256SUMS

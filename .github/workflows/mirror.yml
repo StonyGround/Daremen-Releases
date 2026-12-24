@@ -28,13 +28,11 @@ jobs:
           files = {}
           for asset in data['assets'].values():
               name, digest = asset['name'], asset['sha256']
-              if name.endswith('.ipa'):
-                  continue  # iOS uses TestFlight
-              if not re.fullmatch(r'Daremen-Client-(windows-amd64-setup|macos-(arm64|amd64)|linux-(arm64|amd64)|android-arm64)-v[0-9]+\.[0-9]+\.[0-9]+\.(exe|dmg|deb|apk)', name):
+              if not re.fullmatch(r'Daremen-Client-(windows-amd64-setup|macos-(arm64|amd64)|linux-(arm64|amd64)|android-arm64|ios-arm64)-v[0-9]+\.[0-9]+\.[0-9]+\.(exe|dmg|deb|apk|ipa)', name):
                   raise ValueError('Unknown installer')
               if not re.fullmatch('[a-f0-9]{64}', digest) or files.setdefault(name, digest) != digest:
                   raise ValueError('Invalid checksum')
-          if len(files) != 6:
+          if len(files) != 7:
               raise ValueError('Incomplete release')
           open('tag','w').write('v'+version)
           with open('SHA256SUMS','w') as out:
@@ -44,7 +42,7 @@ jobs:
           tag=$(cat tag)
           if ! gh api "repos/$GH_REPO/releases/tags/$tag" > release.json; then
             if ! gh release view "$tag" --json isDraft > status.json; then
-              gh release create "$tag" --draft --title "Daremen $tag" --notes '各平台版本以 SHA256SUMS 列出的文件为准。备用下载见 https://daremen.com/download/'
+              gh release create "$tag" --draft --title "Daremen $tag" --notes '各平台版本以 SHA256SUMS 列出的文件为准。请在下方 Assets 中下载安装包。'
             fi
             id=$(gh release view "$tag" --json databaseId -q .databaseId)
             gh api "repos/$GH_REPO/releases/$id" > release.json

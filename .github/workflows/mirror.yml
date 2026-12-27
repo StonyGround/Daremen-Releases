@@ -29,11 +29,14 @@ jobs:
           files = {}
           for asset in data['assets'].values():
               name, digest = asset['name'], asset['sha256']
-              if not re.fullmatch(r'Daremen-Client-(windows-amd64-setup|macos-(arm64|amd64)|linux-(arm64|amd64)|android-arm64|ios-arm64)-v[0-9]+\.[0-9]+\.[0-9]+\.(exe|dmg|deb|apk|ipa)', name):
+              if not re.fullmatch(r'Daremen-Client-(windows-(?:arm64|amd64)-setup|macos-(arm64|amd64)|linux-(arm64|amd64)|android-arm64|ios-arm64)-v[0-9]+\.[0-9]+\.[0-9]+\.(exe|dmg|deb|apk|ipa)', name):
                   raise ValueError('Unknown installer')
               if not re.fullmatch('[a-f0-9]{64}', digest) or files.setdefault(name, digest) != digest:
                   raise ValueError('Invalid checksum')
-          if len(files) != 7:
+          required = {"windows-amd64-setup", "macos-amd64", "macos-arm64", "linux-amd64", "linux-arm64", "android-arm64", "ios-arm64"}
+          if tuple(map(int, version.split("."))) >= (0, 2, 70):
+              required.add("windows-arm64-setup")
+          if len(files) != len(required) or {name[len("Daremen-Client-"):].split("-v")[0] for name in files} != required:
               raise ValueError('Incomplete release')
           open('tag','w').write('v'+version)
           with open('SHA256SUMS','w') as out:
